@@ -1718,6 +1718,50 @@ func TestPopupListsFilesOnAtSign(t *testing.T) {
 	}
 }
 
+func TestPopupListsHiddenDirFiles(t *testing.T) {
+	forceTrueColor(t)
+	dir := chdirTemp(t)
+	writeFile(t, dir, "visible.txt", "x")
+	if err := os.Mkdir(filepath.Join(dir, ".docs"), 0o755); err != nil {
+		t.Fatalf("mkdir .docs: %v", err)
+	}
+	writeFile(t, dir, filepath.Join(".docs", "task.md"), "# task")
+	writeFile(t, dir, filepath.Join(".docs", "note.txt"), "note")
+
+	m := newTestModel(t)
+	m = step(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+
+	m = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("@")})
+	if !m.mentionOpen {
+		t.Fatal("expected popup open after typing @")
+	}
+	hasDocs := false
+	for _, item := range m.mentionItems {
+		if item == filepath.Join(".docs", "note.txt") || item == filepath.Join(".docs", "task.md") {
+			hasDocs = true
+			break
+		}
+	}
+	if !hasDocs {
+		t.Fatalf("popup must include files from hidden .docs/, got: %v", m.mentionItems)
+	}
+
+	m = step(t, m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(".docs/t")})
+	if !m.mentionOpen {
+		t.Fatal("expected popup open after typing @.docs/t")
+	}
+	found := false
+	for _, item := range m.mentionItems {
+		if item == filepath.Join(".docs", "task.md") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("popup must include .docs/task.md when typing @.docs/t, got: %v", m.mentionItems)
+	}
+}
+
 func TestTabCompletesFirstResult(t *testing.T) {
 	dir := chdirTemp(t)
 	writeFile(t, dir, "a1.txt", "x")

@@ -1163,23 +1163,51 @@ func textBeforeCursor(input textarea.Model) string {
 }
 
 func mentionSuggestions(prefix string) []string {
-	matches, err := filepath.Glob(prefix + "*")
-	if err != nil {
-		return nil
-	}
-	sort.Strings(matches)
 	var items []string
-	for _, match := range matches {
-		if len(items) == maxMentionSuggestions {
-			break
-		}
-		info, err := os.Stat(match)
-		if err != nil || info.IsDir() {
-			continue
-		}
-		items = append(items, match)
+	if entries, err := os.ReadDir("."); err == nil {
+		collect("", entries, &items, prefix)
+	}
+	sort.Strings(items)
+	if len(items) > maxMentionSuggestions {
+		items = items[:maxMentionSuggestions]
 	}
 	return items
+}
+
+func collect(base string, entries []os.DirEntry, items *[]string, prefix string) {
+	dirFilter := prefix
+	if strings.HasSuffix(dirFilter, string(filepath.Separator)) {
+		dirFilter = strings.TrimSuffix(dirFilter, string(filepath.Separator))
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		full := base + name
+		if entry.IsDir() {
+			sub, err := os.ReadDir(full)
+			if err == nil {
+				collect(full+string(filepath.Separator), sub, items, prefix)
+			}
+			if isHiddenDir(name) || dirFilter == "" {
+				continue
+			}
+			if !strings.HasPrefix(full, dirFilter) {
+				continue
+			}
+			if len(*items) == maxMentionSuggestions {
+				return
+			}
+			*items = append(*items, full)
+		} else if dirFilter == "" || strings.HasPrefix(full, dirFilter) {
+			if len(*items) == maxMentionSuggestions {
+				return
+			}
+			*items = append(*items, full)
+		}
+	}
+}
+
+func isHiddenDir(name string) bool {
+	return strings.HasPrefix(name, ".")
 }
 
 func (m Model) mentionPopupView() string {
