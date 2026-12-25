@@ -263,6 +263,16 @@ func resumedMessageBlocks(msg llm.Message, width int, dark bool) []string {
 }
 
 func newConfigInputs(cfg *config.Config) []textinput.Model {
+	backend := textinput.New()
+	backend.Placeholder = "backend: http or cli"
+	backend.SetValue(cfg.LLM.Backend)
+	backend.CharLimit = 8
+
+	claudeBin := textinput.New()
+	claudeBin.Placeholder = "claude binary path (default: claude)"
+	claudeBin.SetValue(cfg.LLM.ClaudeBin)
+	claudeBin.CharLimit = 0
+
 	url := textinput.New()
 	url.Placeholder = "LiteLLM base URL (e.g. http://localhost:4000)"
 	url.SetValue(cfg.LLM.BaseURL)
@@ -306,7 +316,7 @@ func newConfigInputs(cfg *config.Config) []textinput.Model {
 	engine.SetValue(activeEngine)
 	engine.CharLimit = 4
 
-	return []textinput.Model{url, llmKey, jevKey, skipTLS, jevEnabled, model, engine}
+	return []textinput.Model{backend, claudeBin, url, llmKey, jevKey, skipTLS, jevEnabled, model, engine}
 }
 
 func boolToYesNo(b bool) string {
@@ -1429,14 +1439,14 @@ func (m Model) handleConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) saveConfig() (tea.Model, tea.Cmd) {
-	model := strings.TrimSpace(m.cfgInputs[5].Value())
+	model := strings.TrimSpace(m.cfgInputs[7].Value())
 	if model != "" {
 		if _, ok := m.catalog.Get(model); !ok {
 			m.cfgError = "unknown model " + model + " — not in catalog"
 			return m, nil
 		}
 	}
-	engine := strings.TrimSpace(m.cfgInputs[6].Value())
+	engine := strings.TrimSpace(m.cfgInputs[8].Value())
 	if engine != "" && engine != router.EngineJev && engine != router.EngineLaya {
 		m.cfgError = "unknown router engine " + engine + " — jev or laya"
 		return m, nil
@@ -1446,11 +1456,15 @@ func (m Model) saveConfig() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.cfgError = ""
-	enabled := yesNoToBool(m.cfgInputs[4].Value())
-	m.cfg.LLM.BaseURL = strings.TrimSpace(m.cfgInputs[0].Value())
-	m.cfg.LLM.APIKey = strings.TrimSpace(m.cfgInputs[1].Value())
-	m.cfg.Typesafe.APIKey = strings.TrimSpace(m.cfgInputs[2].Value())
-	m.cfg.LLM.SkipTLSVerify = yesNoToBool(m.cfgInputs[3].Value())
+	backend := strings.TrimSpace(m.cfgInputs[0].Value())
+	claudeBin := strings.TrimSpace(m.cfgInputs[1].Value())
+	enabled := yesNoToBool(m.cfgInputs[6].Value())
+	m.cfg.LLM.Backend = backend
+	m.cfg.LLM.ClaudeBin = claudeBin
+	m.cfg.LLM.BaseURL = strings.TrimSpace(m.cfgInputs[2].Value())
+	m.cfg.LLM.APIKey = strings.TrimSpace(m.cfgInputs[3].Value())
+	m.cfg.Typesafe.APIKey = strings.TrimSpace(m.cfgInputs[4].Value())
+	m.cfg.LLM.SkipTLSVerify = yesNoToBool(m.cfgInputs[5].Value())
 	m.cfg.Typesafe.Enabled = &enabled
 	m.cfg.Model = model
 	if engine != "" {
@@ -1460,7 +1474,11 @@ func (m Model) saveConfig() (tea.Model, tea.Cmd) {
 		m.blocks = append(m.blocks, errorBox("failed to save config: "+err.Error()))
 	} else {
 		m.rebuildAgent()
-		m.blocks = append(m.blocks, resultStyle.Render("config saved — gateway "+m.cfg.LLM.BaseURL))
+		if backend == "cli" {
+			m.blocks = append(m.blocks, resultStyle.Render("config saved — CLI backend ("+claudeBin+")"))
+		} else {
+			m.blocks = append(m.blocks, resultStyle.Render("config saved — gateway "+m.cfg.LLM.BaseURL))
+		}
 	}
 	m.state = stateChat
 	m.refreshContent()
@@ -1468,8 +1486,10 @@ func (m Model) saveConfig() (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) rebuildAgent() {
-	var llmClient *llm.Client
-	if m.cfg.Ready() {
+	var llmClient llm.Backend
+	if m.cfg.LLM.CLIEnabled() {
+		llmClient = llm.NewCLI(m.cfg.LLM.ClaudeBin)
+	} else if m.cfg.Ready() {
 		llmClient = llm.New(m.cfg.LLM.BaseURL, m.cfg.LLM.APIKey, m.cfg.LLM.SkipTLSVerify)
 		llmClient.SetLimits(llm.Limits{
 			RequestTimeout:   m.cfg.LLM.RequestTimeoutDuration,
@@ -1788,7 +1808,7 @@ func (m Model) promptDeckView() string {
 }
 
 func (m Model) configView() string {
-	labels := []string{"LiteLLM base URL", "LiteLLM API key", "Typesafe (Jev) API key", "Skip TLS verification (yes/no)", "Jev enabled (yes/no)", "Model", "Router engine (jev/laya)"}
+	labels := []string{"LLM backend (http/cli)", "Claude binary path", "LiteLLM base URL", "LiteLLM API key", "Typesafe (Jev) API key", "Skip TLS verification (yes/no)", "Jev enabled (yes/no)", "Model", "Router engine (jev/laya)"}
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("CONFIG"))
 	b.WriteString("\n\n")

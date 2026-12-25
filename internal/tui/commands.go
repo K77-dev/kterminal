@@ -282,17 +282,45 @@ type modelChoice struct {
 	label string
 }
 
+func capitalizeModel(name string) string {
+	if name == "" {
+		return ""
+	}
+	parts := strings.Split(name, "-")
+	for i, p := range parts {
+		if p == "" {
+			continue
+		}
+		parts[i] = strings.ToUpper(p[:1]) + p[1:]
+	}
+	return strings.Join(parts, "-")
+}
+
 func (m Model) modelChoices() []modelChoice {
-	choices := make([]modelChoice, 0, len(m.catalog.Models)+1)
+	models := m.catalog.Models
+	if m.agent.IsCLIBackend() {
+		models = m.catalog.Models
+	}
+	choices := make([]modelChoice, 0, len(models)+1)
 	choices = append(choices, modelChoice{label: "auto"})
-	for _, mm := range m.catalog.Models {
+	for _, mm := range models {
 		tps := mm.TPSEstimate
 		if mm.MeasuredTPS > 0 {
 			tps = mm.MeasuredTPS
 		}
+		name := mm.Name
+		if m.agent.IsCLIBackend() {
+			name = capitalizeModel(name)
+		}
+		label := name
+		if !m.agent.IsCLIBackend() {
+			label = fmt.Sprintf("%s · $%.2f/$%.2f · ~%.0f tok/s", name, mm.InputPricePerM, mm.OutputPricePerM, tps)
+		} else {
+			label = fmt.Sprintf("%s · local · ~%.0f tok/s", name, tps)
+		}
 		choices = append(choices, modelChoice{
 			model: mm.Name,
-			label: fmt.Sprintf("%s · $%.2f/$%.2f · ~%.0f tok/s", mm.Name, mm.InputPricePerM, mm.OutputPricePerM, tps),
+			label: label,
 		})
 	}
 	return choices

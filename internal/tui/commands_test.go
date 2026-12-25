@@ -1769,13 +1769,13 @@ func TestConfigInvalidModelKeepsScreenAndFile(t *testing.T) {
 	if m.state != stateConfig {
 		t.Fatalf("state = %q, want config", m.state)
 	}
-	if len(m.cfgInputs) != 7 {
-		t.Fatalf("inputs = %d, want 7", len(m.cfgInputs))
+	if len(m.cfgInputs) != 9 {
+		t.Fatalf("inputs = %d, want 9", len(m.cfgInputs))
 	}
-	if got := m.cfgInputs[4].Value(); got != "yes" {
+	if got := m.cfgInputs[6].Value(); got != "yes" {
 		t.Fatalf("jev enabled input = %q, want yes (default)", got)
 	}
-	m.cfgInputs[5].SetValue("nope-model")
+	m.cfgInputs[7].SetValue("nope-model")
 	for range len(m.cfgInputs) {
 		m = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	}
@@ -1804,7 +1804,7 @@ func TestConfigInvalidModelKeepsScreenAndFile(t *testing.T) {
 		t.Fatalf("pinned = %q, want empty (no re-wiring on invalid model)", got)
 	}
 
-	m.cfgInputs[5].SetValue("glm-5.3")
+	m.cfgInputs[7].SetValue("glm-5.3")
 	m = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	if m.state != stateChat {
 		t.Fatalf("state = %q, want chat after fixing the model", m.state)
@@ -1822,8 +1822,8 @@ func TestConfigSavePersistsJevAndModel(t *testing.T) {
 	m = step(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 
 	m = runCommand(t, m, "/config")
-	m.cfgInputs[4].SetValue("no")
-	m.cfgInputs[5].SetValue("glm-5.3")
+	m.cfgInputs[6].SetValue("no")
+	m.cfgInputs[7].SetValue("glm-5.3")
 	for range len(m.cfgInputs) {
 		m = step(t, m, tea.KeyMsg{Type: tea.KeyEnter})
 	}
@@ -1891,10 +1891,10 @@ func TestConfigSaveMaterializesLegacyFields(t *testing.T) {
 	m = step(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
 
 	m = runCommand(t, m, "/config")
-	if got := m.cfgInputs[4].Value(); got != "yes" {
+	if got := m.cfgInputs[6].Value(); got != "yes" {
 		t.Fatalf("jev enabled input = %q, want yes (nil enabled defaults to true)", got)
 	}
-	if got := m.cfgInputs[5].Value(); got != "" {
+	if got := m.cfgInputs[7].Value(); got != "" {
 		t.Fatalf("model input = %q, want empty for a legacy config", got)
 	}
 	for range len(m.cfgInputs) {

@@ -58,6 +58,13 @@ type Message struct {
 	ToolCallID   string        `json:"tool_call_id,omitempty"`
 }
 
+type Backend interface {
+	ListModels(ctx context.Context) ([]string, error)
+	ChatStream(ctx context.Context, model string, messages []Message, tools []Tool, onDelta func(string)) (StreamResult, error)
+	SetLimits(l Limits)
+	SetRateLimitFloor(d time.Duration)
+}
+
 func (m Message) MarshalJSON() ([]byte, error) {
 	if len(m.ContentParts) == 0 {
 		type plain Message

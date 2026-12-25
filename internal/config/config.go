@@ -14,6 +14,8 @@ type LLM struct {
 	BaseURL       string `toml:"base_url"`
 	APIKey        string `toml:"api_key"`
 	SkipTLSVerify bool   `toml:"skip_tls_verify"`
+	Backend       string `toml:"backend"`
+	ClaudeBin     string `toml:"claude_bin"`
 
 	RequestTimeout           string        `toml:"request_timeout"`
 	IdleTimeout              string        `toml:"idle_timeout"`
@@ -127,6 +129,14 @@ func validRouterEngine(engine string) bool {
 	return engine == "" || engine == "jev" || engine == "laya"
 }
 
+func validBackend(backend string) bool {
+	return backend == "" || backend == "http" || backend == "cli"
+}
+
+func (l LLM) CLIEnabled() bool {
+	return l.Backend == "cli"
+}
+
 func parseDurationField(key, value string) (time.Duration, error) {
 	d, err := time.ParseDuration(value)
 	if err != nil {
@@ -186,6 +196,12 @@ func Load() (*Config, error) {
 	}
 	if v := os.Getenv("KTERMINAL_LLM_MODELS_CACHE_TTL"); v != "" {
 		cfg.LLM.ModelsCacheTTL = v
+	}
+	if v := os.Getenv("KTERMINAL_LLM_BACKEND"); v != "" {
+		cfg.LLM.Backend = v
+	}
+	if v := os.Getenv("KTERMINAL_LLM_CLAUDE_BIN"); v != "" {
+		cfg.LLM.ClaudeBin = v
 	}
 	if v := os.Getenv("KTERMINAL_AGENT_SUBAGENT_TIMEOUT"); v != "" {
 		cfg.Agent.SubagentTimeout = v
@@ -297,6 +313,12 @@ func Load() (*Config, error) {
 	if cfg.Router.Engine == "" {
 		cfg.Router.Engine = "laya"
 	}
+	if !validBackend(cfg.LLM.Backend) {
+		return nil, fmt.Errorf("invalid llm.backend %q: must be \"http\" or \"cli\"", cfg.LLM.Backend)
+	}
+	if cfg.LLM.Backend == "" {
+		cfg.LLM.Backend = "http"
+	}
 	return cfg, nil
 }
 
@@ -320,6 +342,12 @@ func (c *Config) Save() error {
 	if c.Router.Engine == "" {
 		c.Router.Engine = "laya"
 	}
+	if c.LLM.Backend == "" {
+		c.LLM.Backend = "http"
+	}
+	if c.LLM.ClaudeBin == "" {
+		c.LLM.ClaudeBin = "claude"
+	}
 	if err := os.MkdirAll(Dir(), 0o700); err != nil {
 		return err
 	}
@@ -331,5 +359,8 @@ func (c *Config) Save() error {
 }
 
 func (c *Config) Ready() bool {
+	if c.LLM.CLIEnabled() {
+		return true
+	}
 	return c.LLM.BaseURL != "" && c.LLM.APIKey != ""
 }

@@ -51,21 +51,21 @@ func main() {
 		os.Exit(1)
 	}
 
+	activeCatalog := cat
+	if cfg.LLM.CLIEnabled() {
+		activeCatalog = catalog.CLICatalog()
+	}
+
 	store := telemetry.Load(telemetryPath())
 	kspecStore := kspec.Load()
 	squadStore := squad.Load()
 
 	if *doctor {
-		code := runDoctor(cfg, cat, store, kspecStore, jev.DefaultBaseURL)
+		code := runDoctor(cfg, activeCatalog, store, kspecStore, jev.DefaultBaseURL)
 		if code != 0 {
 			os.Exit(code)
 		}
 		return
-	}
-
-	if err := validateModel(cfg.Model, cat); err != nil {
-		fmt.Fprintln(os.Stderr, "kterminal:", err)
-		os.Exit(1)
 	}
 
 	defer store.Close()
@@ -85,16 +85,25 @@ func main() {
 
 	layaEngine := laya.NewLocal()
 
-	var llmClient *llm.Client
-	if cfg.Ready() {
-		llmClient = llm.New(cfg.LLM.BaseURL, cfg.LLM.APIKey, cfg.LLM.SkipTLSVerify)
-		llmClient.SetLimits(llm.Limits{
+	var llmClient llm.Backend
+	if cfg.LLM.CLIEnabled() {
+		llmClient = llm.NewCLI(cfg.LLM.ClaudeBin)
+	} else if cfg.Ready() {
+		c := llm.New(cfg.LLM.BaseURL, cfg.LLM.APIKey, cfg.LLM.SkipTLSVerify)
+		c.SetLimits(llm.Limits{
 			RequestTimeout:   cfg.LLM.RequestTimeoutDuration,
 			IdleTimeout:      cfg.LLM.IdleTimeoutDuration,
 			FirstByteTimeout: cfg.LLM.FirstByteTimeoutDuration,
 			MaxRetries:       cfg.LLM.MaxRetries,
 		})
+		llmClient = c
 	}
+
+	if err := validateModel(cfg.Model, activeCatalog); err != nil {
+		fmt.Fprintln(os.Stderr, "kterminal:", err)
+		os.Exit(1)
+	}
+
 	primary, fallback, wireErr := router.WireWith(router.Options{
 		Engine:     cfg.Router.Engine,
 		Enabled:    cfg.Router.RoutingEnabled(),
@@ -102,10 +111,10 @@ func main() {
 		JevEnabled: cfg.Typesafe.JevEnabled(),
 		FixedModel: cfg.Model,
 		Laya:       layaEngine,
-	}, cat)
+	}, activeCatalog)
 	if wireErr != nil {
 		fmt.Fprintln(os.Stderr, "kterminal: router:", wireErr, "— falling back to the fixed model")
-		primary = &router.FixedRouter{Model: cfg.Model, Default: cat.DefaultModel}
+		primary = &router.FixedRouter{Model: cfg.Model, Default: activeCatalog.DefaultModel}
 		fallback = nil
 	}
 
@@ -145,7 +154,7 @@ func main() {
 		mcpBridgedTools = mcp.RegisterTools(reg, mcpMgr)
 	}
 
-	ag := agent.New(llmClient, primary, fallback, cat, reg, sess, *confirm)
+	ag := agent.New(llmClient, primary, fallback, activeCatalog, reg, sess, *confirm)
 	ag.SetPinned(cfg.Model)
 	ag.Telemetry = store
 	ag.AttachKspec(kspecStore)
@@ -208,7 +217,7 @@ func main() {
 		}
 		os.Exit(0)
 	}()
-	p := tea.NewProgram(tui.New(ag, cfg, cat, dark, opts...), tea.WithAltScreen(), tea.WithMouseCellMotion())
+	p := tea.NewProgram(tui.New(ag, cfg, activeCatalog, dark, opts...), tea.WithAltScreen(), tea.WithMouseCellMotion())
 	if _, err := p.Run(); err != nil {
 		if mcpMgr != nil {
 			mcpMgr.Stop()
@@ -290,20 +299,34 @@ func runDoctor(cfg *config.Config, cat *catalog.Catalog, store *telemetry.Store,
 	fmt.Printf("  skip tls verify: %v\n", cfg.LLM.SkipTLSVerify)
 	fmt.Print(doctorLimitsLines(cfg))
 	fmt.Printf("  typesafe api key: %s\n", display(cfg.Typesafe.APIKey))
+	fmt.Printf("  backend: %s\n", cfg.LLM.Backend)
+	fmt.Printf("  claude bin: %s\n", display(cfg.LLM.ClaudeBin))
 	fmt.Print(doctorRoutingLines(cfg))
 	fmt.Print(doctorRtkLines(cfg))
 	fmt.Println()
 
-	fmt.Printf("catalog: %d models, default %s\n", len(cat.Models), cat.DefaultModel)
+	fmt.Printf("catalog: %d models, default %s", len(cat.Models), cat.DefaultModel)
+	if cfg.LLM.CLIEnabled() {
+		fmt.Print(" (cli)\n")
+	} else {
+		fmt.Println()
+	}
 	for _, m := range cat.Models {
-		fmt.Printf("  %s — $%.2f/M in, $%.2f/M out, ~%.0f tok/s, %dk ctx\n",
-			m.Name, m.InputPricePerM, m.OutputPricePerM, m.TPSEstimate, m.ContextWindow/1000)
+		if cfg.LLM.CLIEnabled() {
+			fmt.Printf("  %s — local, ~%.0f tok/s, %dk ctx\n",
+				m.Name, m.TPSEstimate, m.ContextWindow/1000)
+		} else {
+			fmt.Printf("  %s — $%.2f/M in, $%.2f/M out, ~%.0f tok/s, %dk ctx\n",
+				m.Name, m.InputPricePerM, m.OutputPricePerM, m.TPSEstimate, m.ContextWindow/1000)
+		}
 	}
 	fmt.Println()
 
-	if !cfg.Ready() {
-		fmt.Println("gateway: NOT CONFIGURED — set llm base_url and api_key")
+	if !cfg.Ready() && !cfg.LLM.CLIEnabled() {
+		fmt.Println("gateway: NOT CONFIGURED — set llm base_url and api_key, or use backend = \"cli\"")
 		ok = false
+	} else if cfg.LLM.CLIEnabled() {
+		fmt.Printf("gateway: CLI backend (%s) — skipping gateway check\n", display(cfg.LLM.ClaudeBin))
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		client := llm.New(cfg.LLM.BaseURL, cfg.LLM.APIKey, cfg.LLM.SkipTLSVerify)
@@ -357,6 +380,9 @@ func runDoctor(cfg *config.Config, cat *catalog.Catalog, store *telemetry.Store,
 
 func validateModel(model string, cat *catalog.Catalog) error {
 	if model == "" {
+		return nil
+	}
+	if cat == nil {
 		return nil
 	}
 	if _, ok := cat.Get(model); !ok {

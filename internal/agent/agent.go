@@ -102,7 +102,7 @@ type Event struct {
 }
 
 type Agent struct {
-	LLM       *llm.Client
+	LLM       llm.Backend
 	Router    router.Router
 	Fallback  router.Router
 	Catalog   *catalog.Catalog
@@ -153,7 +153,7 @@ type Agent struct {
 	mcpTools          []tools.Tool
 }
 
-func New(llmClient *llm.Client, r router.Router, fallback router.Router, cat *catalog.Catalog, reg *tools.Registry, sess *session.Writer, confirm bool) *Agent {
+func New(llmClient llm.Backend, r router.Router, fallback router.Router, cat *catalog.Catalog, reg *tools.Registry, sess *session.Writer, confirm bool) *Agent {
 	return &Agent{
 		LLM:             llmClient,
 		Router:          r,
@@ -173,10 +173,15 @@ func New(llmClient *llm.Client, r router.Router, fallback router.Router, cat *ca
 func (a *Agent) SetPinned(model string) { a.pinned = model }
 func (a *Agent) Pinned() string         { return a.pinned }
 
-func (a *Agent) SetLLM(c *llm.Client) {
+func (a *Agent) SetLLM(c llm.Backend) {
 	a.LLM = c
 	a.ready = c != nil
 	a.candidates = nil
+}
+
+func (a *Agent) IsCLIBackend() bool {
+	_, ok := a.LLM.(*llm.CLIClient)
+	return ok
 }
 
 func (a *Agent) SetRouters(r router.Router, fallback router.Router) {
@@ -992,7 +997,10 @@ func (a *Agent) runLoop(ctx context.Context) (finalText string, err error) {
 			if llm.IsModelUnavailable(err) {
 				a.modelHealth.block(name)
 			}
-			if !(llm.IsRateLimited(err) || llm.IsModelUnavailable(err)) || i == len(attempts)-1 {
+			if llm.IsCLIAPIError(err) {
+				a.modelHealth.block(name)
+			}
+			if !(llm.IsRateLimited(err) || llm.IsModelUnavailable(err) || llm.IsCLIAPIError(err)) || i == len(attempts)-1 {
 				a.writeSnapshot()
 				a.emitError(err.Error())
 				return "", err
@@ -1088,6 +1096,16 @@ func (a *Agent) runLoop(ctx context.Context) (finalText string, err error) {
 		a.emitError(err.Error())
 	}
 	return "", err
+}
+
+func (a *Agent) catalogDefault() string {
+	if a.Catalog.DefaultModel != "" {
+		return a.Catalog.DefaultModel
+	}
+	if len(a.candidates) > 0 {
+		return a.candidates[0].Name
+	}
+	return ""
 }
 
 func isAbort(ctx context.Context, err error) bool {
@@ -1274,6 +1292,12 @@ func (a *Agent) ensureCandidates(ctx context.Context) error {
 	if a.candidates != nil {
 		return nil
 	}
+	if _, ok := a.LLM.(*llm.CLIClient); ok {
+		models := a.Catalog.Models
+		a.candidates = make([]catalog.Model, len(models))
+		copy(a.candidates, models)
+		return nil
+	}
 	if a.modelsCacheTTL > 0 {
 		if names, ts, ok := llm.LoadModelsCache(a.modelsCachePath); ok && time.Since(ts) < a.modelsCacheTTL {
 			if candidates := a.Catalog.Available(names); len(candidates) > 0 {
@@ -1296,7 +1320,7 @@ func (a *Agent) ensureCandidates(ctx context.Context) error {
 	}
 	a.candidates = a.Catalog.Available(remote)
 	if len(a.candidates) == 0 {
-		return fmt.Errorf("gateway %s exposes %d models but none are in the kterminal catalog", a.LLM.BaseURL, len(remote))
+		return fmt.Errorf("gateway exposes %d models but none are in the kterminal catalog", len(remote))
 	}
 	if a.modelsCacheTTL > 0 {
 		_ = llm.SaveModelsCache(a.modelsCachePath, remote)
@@ -1317,6 +1341,16 @@ func (a *Agent) decide(ctx context.Context, userMessage llm.Message, step int) (
 			d.Reason = "turn cache"
 			return d, nil
 		}
+	}
+	_, isCLI := a.LLM.(*llm.CLIClient)
+	if isCLI {
+		if a.pinned != "" {
+			return router.Decision{Model: a.pinned, Confidence: 1, Router: "pin"}, nil
+		}
+		if len(a.candidates) > 0 {
+			return router.Decision{Model: a.catalogDefault(), Confidence: 1, Router: "fixed"}, nil
+		}
+		return router.Decision{Model: a.Catalog.DefaultModel, Confidence: 1, Router: "fixed"}, nil
 	}
 	decision, err := a.routeFresh(ctx, userMessage, step, hasImages)
 	if err == nil {
