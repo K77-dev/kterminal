@@ -1002,7 +1002,12 @@ func (a *Agent) runLoop(ctx context.Context) (finalText string, err error) {
 			if llm.IsCLIAPIError(err) {
 				a.modelHealth.block(name)
 			}
-			if !(llm.IsRateLimited(err) || llm.IsModelUnavailable(err) || llm.IsCLIAPIError(err)) || i == len(attempts)-1 {
+			if err != nil && !(llm.IsRateLimited(err) || llm.IsModelUnavailable(err) || llm.IsCLIAPIError(err)) {
+				a.writeSnapshot()
+				a.emitError(err.Error())
+				return "", err
+			}
+			if i == len(attempts)-1 {
 				a.writeSnapshot()
 				a.emitError(err.Error())
 				return "", err
@@ -1117,6 +1122,11 @@ func isAbort(ctx context.Context, err error) bool {
 const rateLimitFallbackCount = 2
 
 func (a *Agent) rateLimitFallbacks(decision router.Decision, hasImages bool) []string {
+	// When a model is pinned, do not cascade to fallbacks — only the pinned
+	// model is attempted. The error is reported to the user instead.
+	if a.pinned != "" {
+		return nil
+	}
 	tried := map[string]bool{decision.Model: true}
 	var out []string
 	add := func(name string) {

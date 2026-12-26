@@ -2,17 +2,22 @@ package agent
 
 import (
 	"sync"
+	"time"
 
 	"kterminal/internal/catalog"
 )
 
 type modelHealth struct {
-	mu      sync.Mutex
-	blocked map[string]bool
+	mu           sync.Mutex
+	blocked      map[string]time.Time
+	blockTTL     time.Duration
 }
 
 func newModelHealth() *modelHealth {
-	return &modelHealth{blocked: map[string]bool{}}
+	return &modelHealth{
+		blocked:  map[string]time.Time{},
+		blockTTL: 5 * time.Minute,
+	}
 }
 
 func (h *modelHealth) block(model string) {
@@ -21,7 +26,11 @@ func (h *modelHealth) block(model string) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.blocked[model] = true
+	if h.blockTTL > 0 {
+		h.blocked[model] = time.Now().Add(h.blockTTL)
+	} else {
+		h.blocked[model] = time.Time{}
+	}
 }
 
 func (h *modelHealth) isBlocked(model string) bool {
@@ -30,7 +39,13 @@ func (h *modelHealth) isBlocked(model string) bool {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.blocked[model]
+	if expiry, ok := h.blocked[model]; ok {
+		if expiry.IsZero() || time.Now().Before(expiry) {
+			return true
+		}
+		delete(h.blocked, model)
+	}
+	return false
 }
 
 func (h *modelHealth) filter(models []catalog.Model) []catalog.Model {
@@ -42,9 +57,13 @@ func (h *modelHealth) filter(models []catalog.Model) []catalog.Model {
 	if len(h.blocked) == 0 {
 		return models
 	}
+	now := time.Now()
 	out := make([]catalog.Model, 0, len(models))
 	for _, m := range models {
-		if !h.blocked[m.Name] {
+		if expiry, ok := h.blocked[m.Name]; !ok || expiry.IsZero() || now.After(expiry) {
+			if ok && (expiry.IsZero() || now.After(expiry)) {
+				delete(h.blocked, m.Name)
+			}
 			out = append(out, m)
 		}
 	}

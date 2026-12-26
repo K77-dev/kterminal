@@ -525,6 +525,8 @@ func (m Model) handleAgentEvent(e agent.Event) (tea.Model, tea.Cmd) {
 		ev := e
 		m.pendingConfirm = &ev
 		m.state = stateConfirm
+		m.follow = true
+		m.refreshContent()
 	case agent.EventAskUser:
 		ev := e
 		m.pendingAsk = &ev
@@ -594,6 +596,8 @@ func (m *Model) handleNestedEvent(e agent.Event) {
 		ev := e
 		m.pendingConfirm = &ev
 		m.state = stateConfirm
+		m.follow = true
+		m.refreshContent()
 		return
 	}
 	m.refreshContent()
@@ -915,6 +919,11 @@ func (m Model) handleChatKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "enter":
 		value := strings.TrimSpace(m.input.Value())
+		if m.pendingConfirm != nil {
+			// If a confirmation is pending, route to confirm handler instead
+			// of sending this as a user message.
+			return m.handleConfirmKey(msg)
+		}
 		m.input.SetValue("")
 		m.histIdx = -1
 		m.fitPromptHeight()
@@ -1552,7 +1561,18 @@ func (m Model) handleConfirmKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c":
 		return m, tea.Quit
 	case "y", "Y", "enter":
-		m.pendingConfirm.ApproveCh <- true
+		// Accept "Permitir", "sim", "y", "yes" and Enter as approval
+		value := strings.TrimSpace(strings.ToLower(m.input.Value()))
+		m.input.SetValue("")
+		m.histIdx = -1
+		m.fitPromptHeight()
+		m.fitViewportHeight()
+		approved := true
+		if value != "" && value != "y" && value != "yes" && value != "sim" && value != "permitir" && value != "ok" && value != "confirm" && value != "aprovar" && value != "autorizar" {
+			// Non-standard input: treat as denied
+			approved = false
+		}
+		m.pendingConfirm.ApproveCh <- approved
 	case "n", "N":
 		m.pendingConfirm.ApproveCh <- false
 	case "esc":
