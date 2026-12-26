@@ -27,6 +27,7 @@ import (
 	"kterminal/internal/llm"
 	"kterminal/internal/procmon"
 	"kterminal/internal/router"
+	"kterminal/internal/project"
 	"kterminal/internal/session"
 	"kterminal/internal/tools"
 )
@@ -110,6 +111,10 @@ type Model struct {
 	mentionOpen     bool
 	mentionItems    []string
 	mentionSelected int
+	mentionPrefix   string
+
+	// cached file listing for @ mention suggestions
+	mentionAllItems []string
 
 	cmdOpen       bool
 	cmdItems      []string
@@ -1095,20 +1100,37 @@ func (m *Model) closeMentionPopup() {
 	m.mentionOpen = false
 	m.mentionItems = nil
 	m.mentionSelected = 0
+	m.mentionPrefix = ""
+	m.mentionAllItems = nil
 }
 
 func (m *Model) refreshMentionSuggestions() {
-	m.closeMentionPopup()
 	before := textBeforeCursor(m.input)
 	prefix, ok := mentionPrefix(before)
 	if !ok {
+		m.closeMentionPopup()
+		m.mentionPrefix = ""
 		return
 	}
-	m.mentionItems = mentionSuggestions(prefix)
+	if prefix == m.mentionPrefix && m.mentionOpen {
+		return
+	}
+	if len(m.mentionAllItems) == 0 {
+		if entries, err := os.ReadDir("."); err == nil {
+			var all []string
+			collectAll("", entries, &all)
+			sort.Strings(all)
+			m.mentionAllItems = all
+		}
+	}
+	m.mentionPrefix = prefix
+	m.mentionItems = mentionSuggestions(prefix, m.mentionAllItems)
 	if len(m.mentionItems) == 0 {
+		m.closeMentionPopup()
 		return
 	}
 	m.mentionOpen = true
+	m.mentionSelected = 0
 }
 
 func (m *Model) completeMention() {
@@ -1171,48 +1193,51 @@ func textBeforeCursor(input textarea.Model) string {
 	return before + string(runes[:col])
 }
 
-func mentionSuggestions(prefix string) []string {
-	var items []string
-	if entries, err := os.ReadDir("."); err == nil {
-		collect("", entries, &items, prefix)
-	}
-	sort.Strings(items)
+func mentionSuggestions(prefix string, allItems []string) []string {
+	items := prefixFilter(allItems, prefix)
 	if len(items) > maxMentionSuggestions {
 		items = items[:maxMentionSuggestions]
 	}
 	return items
 }
 
-func collect(base string, entries []os.DirEntry, items *[]string, prefix string) {
-	dirFilter := prefix
-	if strings.HasSuffix(dirFilter, string(filepath.Separator)) {
-		dirFilter = strings.TrimSuffix(dirFilter, string(filepath.Separator))
-	}
+func collectAll(base string, entries []os.DirEntry, items *[]string) {
 	for _, entry := range entries {
 		name := entry.Name()
 		full := base + name
 		if entry.IsDir() {
+			if project.SkipDir(name) {
+				continue // skip noise dirs entirely
+			}
+			hidden := isHiddenDir(name)
 			sub, err := os.ReadDir(full)
 			if err == nil {
-				collect(full+string(filepath.Separator), sub, items, prefix)
+				collectAll(full+string(filepath.Separator), sub, items)
 			}
-			if isHiddenDir(name) || dirFilter == "" {
-				continue
+			if !hidden {
+				*items = append(*items, full)
 			}
-			if !strings.HasPrefix(full, dirFilter) {
-				continue
-			}
-			if len(*items) == maxMentionSuggestions {
-				return
-			}
-			*items = append(*items, full)
-		} else if dirFilter == "" || strings.HasPrefix(full, dirFilter) {
-			if len(*items) == maxMentionSuggestions {
-				return
-			}
+		} else {
 			*items = append(*items, full)
 		}
 	}
+}
+
+func prefixFilter(items []string, prefix string) []string {
+	if prefix == "" {
+		return items
+	}
+	dirFilter := prefix
+	if strings.HasSuffix(dirFilter, string(filepath.Separator)) {
+		dirFilter = strings.TrimSuffix(dirFilter, string(filepath.Separator))
+	}
+	var out []string
+	for _, item := range items {
+		if strings.HasPrefix(item, dirFilter) {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func isHiddenDir(name string) bool {

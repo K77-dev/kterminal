@@ -25,6 +25,11 @@ var skipDirs = map[string]bool{
 	"target":       true,
 }
 
+// SkipDir reports whether dir should be excluded from recursive walks.
+func SkipDir(dir string) bool {
+	return skipDirs[dir]
+}
+
 // Context returns the first project context file among AGENTS.md, CLAUDE.md
 // and README.md, capped at maxContextBytes.
 func Context(dir string) (name, content string, ok bool) {
