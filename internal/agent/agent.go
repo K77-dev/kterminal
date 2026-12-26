@@ -245,6 +245,8 @@ func (a *Agent) SetMessages(messages []llm.Message) {
 	a.messages = messages
 	a.candidates = nil
 	a.sessionCost = 0
+	a.lastPromptTokens = 0
+	a.lastEstimateChars = 0
 }
 
 func (a *Agent) AttachSquad(s *squad.Store) {
@@ -1508,7 +1510,7 @@ func (a *Agent) compact(ctx context.Context) error {
 	if cut == 0 {
 		return nil
 	}
-	if cut == 1 && a.messages[0].Role == "system" {
+	if cut > 0 && a.messages[0].Role == "system" {
 		return nil
 	}
 	summaryInput := buildSummaryPrompt(a.messages[:cut])
